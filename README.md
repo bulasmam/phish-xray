@@ -2,7 +2,7 @@
 
 **Passive phishing triage as an MCP connector.**
 
-`phish-xray` helps an AI assistant inspect suspicious emails, SMS messages, DMs, and URLs without clicking or fetching the destination. It extracts deterministic evidence — social-engineering pressure, credential requests, brand impersonation (global brands plus Turkish banks, e-Devlet and marketplaces), typosquat/homoglyph domains (including `rn`→`m` style tricks), bare-domain extraction, nested redirect parameters, executable download links, raw IP hosts, URL shorteners, insecure transport, and multilingual social-engineering phrases — and returns a risk verdict plus safe next actions.
+`phish-xray` helps an AI assistant inspect suspicious emails, SMS messages, DMs, and URLs without clicking or fetching the destination. It extracts deterministic evidence — social-engineering pressure, credential requests, brand impersonation (global brands plus Turkish banks, e-Devlet, marketplaces and carriers), typosquat/homoglyph domains (including `rn`→`m` style tricks), bare-domain extraction, nested redirect parameters, executable download links, raw IP hosts, URL shorteners, insecure transport, and multilingual social-engineering phrases — and returns a risk verdict plus safe next actions.
 
 ## Principles
 

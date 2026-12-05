@@ -181,6 +181,27 @@ describe("v0.2.1 lookalike and regional coverage", () => {
     expect(result.evidence.map((item) => item.code)).toContain("payment-lure")
   })
 
+  it("scores parcel and customs-fee SMS scams with hidden links as risky", () => {
+    const tr = analyzePhishingMessage({ message: "PTT Kargo: gönderiniz gümrükte bekliyor, gümrük ücreti ödemesi için tıklayın bit.ly/3xYz" })
+    expect(tr.evidence.map((item) => item.code)).toEqual(expect.arrayContaining(["delivery-lure", "hidden-link-with-lure", "brand-claim-link-mismatch"]))
+    expect(tr.verdict).not.toBe("low")
+    const yurtici = analyzePhishingMessage({ message: "Yurtiçi Kargo: adres bilginiz eksik olduğu için paketiniz teslim edilemedi. Güncellemek için: yurtici-teslimat.top" })
+    expect(yurtici.verdict).not.toBe("low")
+    const usps = analyzePhishingMessage({ message: "USPS: Your package is on hold due to an incomplete address. Pay the $1.99 redelivery fee: https://bit.ly/usps-redeliver" })
+    expect(usps.verdict).toBe("high")
+  })
+
+  it("keeps genuine carrier notices and plain short links low risk", () => {
+    for (const message of [
+      "PTT: 123456 numaralı gönderiniz dağıtıma çıkmıştır. Takip: https://gonderitakip.ptt.gov.tr",
+      "Yurtiçi Kargo: kargonuz yola çıktı. Takip: https://www.yurticikargo.com/tr/online-servisler/gonderi-sorgula",
+      "Slides from today: https://bit.ly/team-slides",
+      "Your delivery is scheduled for tomorrow between 9 and 12.",
+    ]) {
+      expect(analyzePhishingMessage({ message }).verdict, message).toBe("low")
+    }
+  })
+
   it("matches uppercase Turkish text", () => {
     const result = analyzePhishingMessage({ message: "SAYIN MÜŞTERİMİZ, HESABINIZ ASKIYA ALINACAK. ŞİFRE GİRİN." })
     expect(result.evidence.map((item) => item.code)).toEqual(expect.arrayContaining(["urgency-pressure", "credential-request", "generic-greeting"]))
