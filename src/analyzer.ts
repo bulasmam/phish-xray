@@ -1,3 +1,5 @@
+import { domainToUnicode } from "node:url"
+
 export type RiskVerdict = "low" | "suspicious" | "high"
 
 export interface Evidence {
@@ -44,6 +46,15 @@ const OFFICIAL_BRAND_DOMAINS: Record<string, string[]> = {
   chase: ["chase.com"],
   wellsfargo: ["wellsfargo.com"],
   bankofamerica: ["bankofamerica.com"],
+  stripe: ["stripe.com"],
+  wise: ["wise.com"],
+  dhl: ["dhl.com"],
+  fedex: ["fedex.com"],
+  usps: ["usps.com"],
+  linkedin: ["linkedin.com"],
+  whatsapp: ["whatsapp.com"],
+  telegram: ["telegram.org"],
+  tiktok: ["tiktok.com"],
 }
 const MULTIPART_SUFFIXES = new Set(["co.uk", "org.uk", "ac.uk", "com.au", "net.au", "org.au", "co.jp", "ne.jp", "or.jp", "com.br", "com.tr", "com.cn", "co.in"])
 
@@ -52,6 +63,28 @@ const CREDENTIAL_RE = /\b(password|passcode|one[- ]time\s+(?:code|password)|otp|
 const PAYMENT_RE = /\b(wire\s+transfer|gift\s+cards?|bitcoin|crypto|refund|invoice|payment\s+failed|billing\s+problem|tax\s+refund)\b/i
 const THREAT_RE = /\b(legal\s+action|arrest|lawsuit|permanently\s+(?:locked|closed)|lose\s+access|final\s+notice)\b/i
 const URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+/gi
+const BARE_DOMAIN_RE = /(?<![\w@])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|ai|app|dev|xyz|top|click|link|zip|mov|shop|support|live|co|me|info|biz)(?:\/[^\s<>"')\]]*)?)/gi
+
+const URGENCY_PATTERNS = [
+  URGENCY_RE,
+  /(?:hesab(?:ınız|ınızı|iniz).{0,40}(?:askıya alınacak|kapatılacak)|acil\s+(?:işlem|doğrulama))/i,
+  /(?:アカウント.{0,20}(?:停止|凍結)|至急.{0,20}(?:確認|対応)|緊急の(?:お知らせ|確認))/i,
+  /(?:cuenta.{0,30}suspendida|verifique.{0,20}inmediatamente|acción\s+requerida)/i,
+  /(?:compte.{0,30}suspendu|vérification\s+urgente|action\s+requise)/i,
+  /(?:konto.{0,30}gesperrt|dringende\s+(?:überprüfung|handlung))/i,
+]
+const CREDENTIAL_PATTERNS = [
+  CREDENTIAL_RE,
+  /(?:şifre|parola|doğrulama\s+kodu|tek\s+kullanımlık\s+kod|kart\s+bilg)/i,
+  /(?:パスワード|認証コード|確認コード|クレジットカード)/i,
+  /(?:contraseña|código\s+de\s+verificación|tarjeta\s+de\s+crédito)/i,
+  /(?:mot\s+de\s+passe|code\s+de\s+vérification|carte\s+bancaire)/i,
+  /(?:passwort|bestätigungscode|verifizierungscode|kreditkarte)/i,
+]
+
+function matchesAny(text: string, patterns: RegExp[]): boolean {
+  return patterns.some((pattern) => pattern.test(text))
+}
 
 function add(evidence: Evidence[], code: string, severity: Evidence["severity"], detail: string, weight: number): void {
   evidence.push({ code, severity, detail, weight })
@@ -81,20 +114,74 @@ function cleanUrl(input: string): string {
   return input.trim().replace(/[.,;!]+$/g, "")
 }
 
+const HOMOGLYPHS: Record<string, string> = {
+  "0": "o", "1": "l", "3": "e", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i",
+  "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0445": "x", "\u0456": "i", "\u0458": "j",
+  "ο": "o", "ρ": "p", "χ": "x", "ν": "v",
+}
+
+function normalizeLookalikes(value: string): string {
+  return [...value.toLowerCase()].map((char) => HOMOGLYPHS[char] ?? char).join("")
+}
+
+function editDistanceWithin(left: string, right: string, maxDistance: number): number {
+  if (Math.abs(left.length - right.length) > maxDistance) return maxDistance + 1
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index)
+  for (let i = 1; i <= left.length; i++) {
+    const current = [i]
+    let rowMin = i
+    for (let j = 1; j <= right.length; j++) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost)
+      rowMin = Math.min(rowMin, current[j])
+    }
+    if (rowMin > maxDistance) return maxDistance + 1
+    previous = current
+  }
+  return previous[right.length]
+}
+
+function brandLookalikeToken(domain: string, brand: string): string | undefined {
+  let unicodeDomain = domain
+  try {
+    unicodeDomain = domainToUnicode(domain)
+  } catch {
+    return undefined
+  }
+  const rawFirst = (unicodeDomain.split(".")[0] ?? "").toLowerCase()
+  const rawCandidates = [rawFirst, ...rawFirst.split(/[^a-z0-9]+/).filter(Boolean)]
+  const normalizedCandidates = rawCandidates.map(normalizeLookalikes)
+
+  for (let index = 0; index < rawCandidates.length; index++) {
+    const raw = rawCandidates[index]
+    const normalized = normalizedCandidates[index]
+    if (!normalized) continue
+    if (normalized === brand && raw !== brand) return raw
+    if (normalized !== brand && editDistanceWithin(normalized, brand, 1) <= 1) return raw
+  }
+  return undefined
+}
+
 export function extractUrls(text: string): string[] {
-  return [...new Set([...text.matchAll(URL_RE)].map((match) => cleanUrl(match[0])).filter(Boolean))].slice(0, 20)
+  const withScheme = [...text.matchAll(URL_RE)].map((match) => cleanUrl(match[0])).filter(Boolean)
+  const bare = [...text.matchAll(BARE_DOMAIN_RE)]
+    .map((match) => cleanUrl(match[1]))
+    .filter((candidate) => candidate && !withScheme.some((url) => url.includes(candidate)))
+  return [...new Set([...withScheme, ...bare])].slice(0, 20)
 }
 
 export function inspectUrl(input: string): UrlInspection {
   const evidence: Evidence[] = []
   const cleaned = cleanUrl(input)
+  const parseInput = /^[a-z][a-z0-9+.-]*:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`
   let url: URL
   try {
-    url = new URL(cleaned)
+    url = new URL(parseInput)
   } catch {
     add(evidence, "invalid-url", "medium", "URL could not be parsed safely.", 10)
     return { input, valid: false, score: 10, verdict: "low", evidence }
   }
+  if (parseInput !== cleaned) add(evidence, "scheme-unspecified", "low", "The destination was written as a bare domain without an explicit HTTPS scheme.", 2)
 
   const host = url.hostname.toLowerCase()
   const domain = registrableDomain(host)
@@ -117,11 +204,26 @@ export function inspectUrl(input: string): UrlInspection {
   if ((url.searchParams.get("token") || url.searchParams.get("session") || url.searchParams.get("auth")) && url.search.length > 80) {
     add(evidence, "long-tokenized-url", "low", "The URL carries a long tokenized query string; verify it came through an expected channel.", 3)
   }
+  for (const key of ["url", "u", "redirect", "redirect_uri", "target", "dest", "destination", "link"]) {
+    const nested = url.searchParams.get(key)
+    if (nested && /^https?:\/\//i.test(nested)) {
+      add(evidence, "nested-redirect-url", "medium", "The URL embeds another destination in a redirect parameter, hiding where the victim will finally land.", 9)
+      break
+    }
+  }
+  if (/\.(?:apk|exe|scr|bat|cmd|msi|jar|js)(?:$|\?)/i.test(url.pathname)) {
+    add(evidence, "executable-download", "high", "The link points directly at an executable or installer-like file type.", 14)
+  } else if (/\.(?:zip|rar|7z|iso|img)(?:$|\?)/i.test(url.pathname)) {
+    add(evidence, "archive-download", "medium", "The link points directly at an archive or disk image, a common malware delivery shape.", 7)
+  }
 
   for (const [brand, officialDomains] of Object.entries(OFFICIAL_BRAND_DOMAINS)) {
     const mentionsBrand = host.includes(brand) || url.pathname.toLowerCase().includes(brand)
     const official = officialDomains.some((officialDomain) => domain === officialDomain || host === officialDomain || host.endsWith(`.${officialDomain}`))
-    if (mentionsBrand && !official) {
+    const lookalike = brandLookalikeToken(domain, brand)
+    if (lookalike && !official) {
+      add(evidence, "brand-lookalike-domain", "high", `The domain uses ${lookalike}, which visually resembles ${brand} but belongs to ${domain}.`, 23)
+    } else if (mentionsBrand && !official) {
       add(evidence, "brand-impersonation", "high", `The link references ${brand} but the real registrable domain is ${domain}, not an official ${brand} domain.`, 24)
     }
   }
@@ -148,14 +250,16 @@ function senderDomain(sender: string | undefined): string | undefined {
 export function analyzePhishingMessage(args: { message: string; sender?: string; subject?: string; urls?: string[]; context?: string }): PhishingAssessment {
   const text = [args.subject, args.message, args.context].filter(Boolean).join("\n")
   const evidence: Evidence[] = []
-  const urls = [...new Set([...(args.urls ?? []), ...extractUrls(args.message)])].slice(0, 20).map(inspectUrl)
+  const urls = [...new Set([...(args.urls ?? []), ...extractUrls(text)])].slice(0, 20).map(inspectUrl)
 
-  if (URGENCY_RE.test(text)) add(evidence, "urgency-pressure", "medium", "The message uses urgency, account suspension, or unusual-activity pressure.", 12)
-  if (CREDENTIAL_RE.test(text)) add(evidence, "credential-request", "high", "The message asks for or references credentials, MFA codes, payment cards, or recovery secrets.", 22)
+  if (matchesAny(text, URGENCY_PATTERNS)) add(evidence, "urgency-pressure", "medium", "The message uses urgency, account suspension, or unusual-activity pressure.", 12)
+  if (matchesAny(text, CREDENTIAL_PATTERNS)) add(evidence, "credential-request", "high", "The message asks for or references credentials, MFA codes, payment cards, or recovery secrets.", 22)
   if (PAYMENT_RE.test(text)) add(evidence, "payment-lure", "medium", "The message uses payment, refund, invoice, crypto, or gift-card bait.", 10)
   if (THREAT_RE.test(text)) add(evidence, "threat-pressure", "medium", "The message uses threats or final-notice pressure.", 10)
   if (/\b(dear\s+(?:customer|user|sir|madam)|valued\s+customer)\b/i.test(text)) add(evidence, "generic-greeting", "low", "The message uses a generic greeting instead of a verified customer identity.", 4)
   if (/\b(kindly|revert back|do the needful)\b/i.test(text)) add(evidence, "scam-phraseology", "low", "The wording resembles common scam-template phrasing.", 4)
+  if (/\b(?:qr\s*code|scan\s+(?:this\s+)?(?:qr\s*)?code|karekod)\b/i.test(text)) add(evidence, "qr-code-lure", "medium", "The message pushes the recipient toward a QR code, which can hide the destination from normal link inspection.", 8)
+  if (/[\w.-]+\.(?:apk|exe|scr|bat|cmd|msi|jar|js|zip|rar|7z|iso|img)\b/i.test(text)) add(evidence, "suspicious-attachment-reference", "medium", "The message references an executable, installer, archive, or disk-image attachment shape.", 8)
 
   const fromDomain = senderDomain(args.sender)
   if (fromDomain) {
@@ -164,10 +268,14 @@ export function analyzePhishingMessage(args: { message: string; sender?: string;
     if (firstLinkDomain && firstLinkDomain !== fromRegistrable) {
       add(evidence, "sender-link-mismatch", "medium", `The sender domain ${fromRegistrable} does not match the first link domain ${firstLinkDomain}.`, 10)
     }
+    const senderText = args.sender?.toLowerCase() ?? ""
     for (const [brand, officialDomains] of Object.entries(OFFICIAL_BRAND_DOMAINS)) {
       const claimsBrand = text.toLowerCase().includes(brand)
       const official = officialDomains.some((domain) => fromRegistrable === domain)
-      if (claimsBrand && !official && urls.some((item) => item.evidence.some((entry) => entry.code === "brand-impersonation"))) {
+      if (senderText.includes(brand) && !official) {
+        add(evidence, "sender-brand-mismatch", "medium", `The visible sender references ${brand}, but the sender domain is ${fromRegistrable}, not an official ${brand} domain.`, 9)
+      }
+      if (claimsBrand && !official && urls.some((item) => item.evidence.some((entry) => entry.code === "brand-impersonation" || entry.code === "brand-lookalike-domain"))) {
         add(evidence, "brand-context-mismatch", "high", `The message presents itself as ${brand}, but neither sender nor link evidence supports an official domain.`, 12)
       }
     }

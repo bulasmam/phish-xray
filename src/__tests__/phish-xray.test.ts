@@ -1,6 +1,6 @@
 import http from "node:http"
 import { describe, expect, it } from "vitest"
-import { analyzePhishingMessage, inspectUrl } from "../analyzer.js"
+import { analyzePhishingMessage, extractUrls, inspectUrl } from "../analyzer.js"
 import { createHttpServer } from "../cli.js"
 import { handleJsonRpc } from "../mcp.js"
 
@@ -29,6 +29,19 @@ describe("passive URL inspection", () => {
     expect(result.valid).toBe(false)
     expect(result.evidence[0].code).toBe("invalid-url")
   })
+
+  it("flags homoglyph and one-edit brand lookalikes", () => {
+    const result = inspectUrl("https://paypa1-security.top/login")
+    expect(result.valid).toBe(true)
+    expect(result.evidence.map((item) => item.code)).toContain("brand-lookalike-domain")
+  })
+
+  it("flags nested redirect destinations and executable downloads", () => {
+    const redirect = inspectUrl("https://redirect.example/click?url=https%3A%2F%2Fevil.example%2Flogin")
+    expect(redirect.evidence.map((item) => item.code)).toContain("nested-redirect-url")
+    const executable = inspectUrl("https://files.example/update.apk")
+    expect(executable.evidence.map((item) => item.code)).toContain("executable-download")
+  })
 })
 
 describe("message analysis", () => {
@@ -48,6 +61,27 @@ describe("message analysis", () => {
     const result = analyzePhishingMessage({ message: "Your receipt from Example Shop is attached. Thanks for your order." })
     expect(result.verdict).toBe("low")
     expect(result.urls).toHaveLength(0)
+  })
+
+  it("extracts bare domains without treating them as full URLs", () => {
+    const text = "Verify here: secure-example.top/login"
+    expect(extractUrls(text)).toEqual(["secure-example.top/login"])
+    const result = analyzePhishingMessage({ message: text })
+    expect(result.urls[0]?.valid).toBe(true)
+    expect(result.urls[0]?.evidence.map((item) => item.code)).toContain("scheme-unspecified")
+  })
+
+  it("detects Turkish credential and urgency phishing language", () => {
+    const result = analyzePhishingMessage({
+      message: "Hesabınız 24 saat içinde askıya alınacak. Acil doğrulama için şifre ve doğrulama kodu girin: guvenli-dogrulama.top",
+    })
+    expect(result.evidence.map((item) => item.code)).toEqual(expect.arrayContaining(["urgency-pressure", "credential-request"]))
+    expect(result.urls).toHaveLength(1)
+  })
+
+  it("detects Japanese account-pressure and credential phishing language", () => {
+    const result = analyzePhishingMessage({ message: "アカウントが停止されます。至急確認してください。パスワードと認証コードを入力してください。" })
+    expect(result.evidence.map((item) => item.code)).toEqual(expect.arrayContaining(["urgency-pressure", "credential-request"]))
   })
 })
 

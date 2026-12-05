@@ -1,6 +1,6 @@
 {
   "name": "@posewalker/phish-xray",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Passive phishing triage MCP connector for suspicious messages and URLs",
   "license": "MIT",
   "type": "module",
