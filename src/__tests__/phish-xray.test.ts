@@ -149,3 +149,57 @@ describe("HTTP MCP endpoint", () => {
     })
   })
 })
+
+describe("v0.2.1 lookalike and regional coverage", () => {
+  it("flags rn-for-m typosquats on their own", () => {
+    const result = analyzePhishingMessage({ message: "Your order is on hold, log in at https://arnazon.com/account" })
+    expect(result.evidence.map((item) => item.code)).toContain("lookalike-brand-link")
+    expect(result.verdict).not.toBe("low")
+  })
+
+  it("treats a Cyrillic homoglyph brand link as high risk even without other lures", () => {
+    const result = analyzePhishingMessage({ message: "Sign in to confirm: https://p\u0430ypal.com/secure" })
+    expect(result.verdict).toBe("high")
+  })
+
+  it("flags one-edit typosquats of longer brands", () => {
+    const url = inspectUrl("https://gooogle.com/login")
+    expect(url.evidence.map((item) => item.code)).toContain("brand-typosquat-domain")
+    const result = analyzePhishingMessage({ message: "Check https://gooogle.com/login" })
+    expect(result.evidence.map((item) => item.code)).toContain("typosquat-brand-link")
+  })
+
+  it("detects Turkish bank impersonation as high risk", () => {
+    const result = analyzePhishingMessage({ message: "Sayın müşterimiz, hesabınız askıya alınacaktır. Hemen doğrulayın: garanti-bbva-guvenlik.xyz" })
+    expect(result.evidence.map((item) => item.code)).toEqual(expect.arrayContaining(["urgency-pressure", "generic-greeting", "brand-named-link"]))
+    expect(result.verdict).toBe("high")
+  })
+
+  it("extracts bare shortener links from Turkish cargo scams", () => {
+    const result = analyzePhishingMessage({ message: "PTT Kargo: gönderiniz gümrükte bekliyor, gümrük ücreti ödemesi için tıklayın bit.ly/3xYz" })
+    expect(result.urls[0]?.evidence.map((item) => item.code)).toContain("url-shortener")
+    expect(result.evidence.map((item) => item.code)).toContain("payment-lure")
+  })
+
+  it("matches uppercase Turkish text", () => {
+    const result = analyzePhishingMessage({ message: "SAYIN MÜŞTERİMİZ, HESABINIZ ASKIYA ALINACAK. ŞİFRE GİRİN." })
+    expect(result.evidence.map((item) => item.code)).toEqual(expect.arrayContaining(["urgency-pressure", "credential-request", "generic-greeting"]))
+  })
+
+  it("keeps official regional domains clean, including bare .com.tr", () => {
+    expect(extractUrls("Giriş: garantibbva.com.tr/giris")).toEqual(["garantibbva.com.tr/giris"])
+    for (const url of ["https://www.garantibbva.com.tr/", "https://www.amazon.com.tr/", "garantibbva.com.tr/giris", "https://www.turkiye.gov.tr/"]) {
+      const result = inspectUrl(url)
+      expect(result.evidence.filter((item) => item.severity === "high"), url).toHaveLength(0)
+    }
+  })
+
+  it("does not flag short brands inside unrelated words or one-edit neighbours", () => {
+    for (const url of ["https://pineapple.com/", "https://otherwise.com/", "https://wine.com/", "https://chose.com/", "https://modern.com/"]) {
+      const result = inspectUrl(url)
+      expect(result.score, url).toBe(0)
+    }
+    const result = analyzePhishingMessage({ message: "Recipes at https://pineapple.com and wine pairing at https://wine.com" })
+    expect(result.verdict).toBe("low")
+  })
+})

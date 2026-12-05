@@ -36,8 +36,8 @@ const OFFICIAL_BRAND_DOMAINS: Record<string, string[]> = {
   paypal: ["paypal.com"],
   apple: ["apple.com", "icloud.com"],
   microsoft: ["microsoft.com", "live.com", "office.com", "outlook.com"],
-  google: ["google.com", "accounts.google.com"],
-  amazon: ["amazon.com"],
+  google: ["google.com", "accounts.google.com", "google.com.tr", "google.co.uk"],
+  amazon: ["amazon.com", "amazon.com.tr", "amazon.co.uk", "amazon.de"],
   netflix: ["netflix.com"],
   instagram: ["instagram.com"],
   facebook: ["facebook.com", "meta.com"],
@@ -55,6 +55,19 @@ const OFFICIAL_BRAND_DOMAINS: Record<string, string[]> = {
   whatsapp: ["whatsapp.com"],
   telegram: ["telegram.org"],
   tiktok: ["tiktok.com"],
+  garanti: ["garantibbva.com.tr"],
+  akbank: ["akbank.com"],
+  isbank: ["isbank.com.tr"],
+  yapikredi: ["yapikredi.com.tr"],
+  ziraat: ["ziraatbank.com.tr"],
+  halkbank: ["halkbank.com.tr"],
+  vakifbank: ["vakifbank.com.tr"],
+  denizbank: ["denizbank.com"],
+  enpara: ["enpara.com"],
+  papara: ["papara.com"],
+  edevlet: ["turkiye.gov.tr"],
+  trendyol: ["trendyol.com"],
+  hepsiburada: ["hepsiburada.com"],
 }
 const MULTIPART_SUFFIXES = new Set(["co.uk", "org.uk", "ac.uk", "com.au", "net.au", "org.au", "co.jp", "ne.jp", "or.jp", "com.br", "com.tr", "com.cn", "co.in"])
 
@@ -63,11 +76,11 @@ const CREDENTIAL_RE = /\b(password|passcode|one[- ]time\s+(?:code|password)|otp|
 const PAYMENT_RE = /\b(wire\s+transfer|gift\s+cards?|bitcoin|crypto|refund|invoice|payment\s+failed|billing\s+problem|tax\s+refund)\b/i
 const THREAT_RE = /\b(legal\s+action|arrest|lawsuit|permanently\s+(?:locked|closed)|lose\s+access|final\s+notice)\b/i
 const URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+/gi
-const BARE_DOMAIN_RE = /(?<![\w@])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|ai|app|dev|xyz|top|click|link|zip|mov|shop|support|live|co|me|info|biz)(?:\/[^\s<>"')\]]*)?)/gi
+const BARE_DOMAIN_RE = /(?<![\w@])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|ai|app|dev|xyz|top|click|link|zip|mov|shop|support|live|co|me|info|biz|tr|uk|de|eu|ly|gd)(?![\w-])(?:\/[^\s<>"')\]]*)?)/gi
 
 const URGENCY_PATTERNS = [
   URGENCY_RE,
-  /(?:hesab(?:ınız|ınızı|iniz).{0,40}(?:askıya alınacak|kapatılacak)|acil\s+(?:işlem|doğrulama))/i,
+  /(?:hesab(?:ınız|ınızı|iniz).{0,40}(?:askıya alınacak|kapatılacak|bloke|dondurul)|acil\s+(?:işlem|doğrulama)|hemen\s+doğrula|son\s+gün|\d+\s+saat\s+içinde)/i,
   /(?:アカウント.{0,20}(?:停止|凍結)|至急.{0,20}(?:確認|対応)|緊急の(?:お知らせ|確認))/i,
   /(?:cuenta.{0,30}suspendida|verifique.{0,20}inmediatamente|acción\s+requerida)/i,
   /(?:compte.{0,30}suspendu|vérification\s+urgente|action\s+requise)/i,
@@ -82,8 +95,19 @@ const CREDENTIAL_PATTERNS = [
   /(?:passwort|bestätigungscode|verifizierungscode|kreditkarte)/i,
 ]
 
+const PAYMENT_PATTERNS = [
+  PAYMENT_RE,
+  /(?:iade\s+(?:tutar|ödeme|işlem)|gümrük\s+(?:ücret|vergi)|kargo.{0,30}(?:ödeme|ücret)|ödül\s+kazandınız|hediye\s+çeki|borcunuz)/i,
+]
+const GENERIC_GREETING_PATTERNS = [
+  /\b(dear\s+(?:customer|user|sir|madam)|valued\s+customer)\b/i,
+  /(?:sayın|değerli)\s+müşteri/i,
+]
+
+// Plain /i folding maps "I" to "i", but Turkish uppercase text needs "I" -> "ı" and "İ" -> "i".
 function matchesAny(text: string, patterns: RegExp[]): boolean {
-  return patterns.some((pattern) => pattern.test(text))
+  const turkishLower = text.toLocaleLowerCase("tr-TR")
+  return patterns.some((pattern) => pattern.test(text) || pattern.test(turkishLower))
 }
 
 function add(evidence: Evidence[], code: string, severity: Evidence["severity"], detail: string, weight: number): void {
@@ -120,8 +144,20 @@ const HOMOGLYPHS: Record<string, string> = {
   "ο": "o", "ρ": "p", "χ": "x", "ν": "v",
 }
 
-function normalizeLookalikes(value: string): string {
-  return [...value.toLowerCase()].map((char) => HOMOGLYPHS[char] ?? char).join("")
+const MULTI_CHAR_LOOKALIKES: Array<[RegExp, string]> = [[/rn/g, "m"], [/vv/g, "w"], [/cl/g, "d"]]
+
+function normalizeLookalikes(value: string): string[] {
+  const single = [...value.toLowerCase()].map((char) => HOMOGLYPHS[char] ?? char).join("")
+  const multi = MULTI_CHAR_LOOKALIKES.reduce((current, [pattern, replacement]) => current.replace(pattern, replacement), single)
+  return multi === single ? [single] : [single, multi]
+}
+
+function hostMentionsBrand(host: string, brand: string): boolean {
+  const labels = host.split(".")
+  const tokens = labels.flatMap((label) => label.split("-"))
+  if (tokens.includes(brand)) return true
+  // Short brands (apple, wise, dhl) occur inside unrelated words, so substring matching is limited to longer ones.
+  return brand.length >= 6 && labels.some((label) => label.replace(/-/g, "").includes(brand))
 }
 
 function editDistanceWithin(left: string, right: string, maxDistance: number): number {
@@ -141,7 +177,9 @@ function editDistanceWithin(left: string, right: string, maxDistance: number): n
   return previous[right.length]
 }
 
-function brandLookalikeToken(domain: string, brand: string): string | undefined {
+type Lookalike = { token: string; kind: "homoglyph" | "typo" }
+
+function brandLookalike(domain: string, brand: string): Lookalike | undefined {
   let unicodeDomain = domain
   try {
     unicodeDomain = domainToUnicode(domain)
@@ -149,15 +187,14 @@ function brandLookalikeToken(domain: string, brand: string): string | undefined 
     return undefined
   }
   const rawFirst = (unicodeDomain.split(".")[0] ?? "").toLowerCase()
-  const rawCandidates = [rawFirst, ...rawFirst.split(/[^a-z0-9]+/).filter(Boolean)]
-  const normalizedCandidates = rawCandidates.map(normalizeLookalikes)
+  const rawCandidates = [...new Set([rawFirst, ...rawFirst.split(/[^\p{L}\p{N}]+/u).filter(Boolean)])]
 
-  for (let index = 0; index < rawCandidates.length; index++) {
-    const raw = rawCandidates[index]
-    const normalized = normalizedCandidates[index]
-    if (!normalized) continue
-    if (normalized === brand && raw !== brand) return raw
-    if (normalized !== brand && editDistanceWithin(normalized, brand, 1) <= 1) return raw
+  for (const raw of rawCandidates) {
+    if (raw === brand) continue
+    const variants = normalizeLookalikes(raw)
+    if (variants.includes(brand)) return { token: raw, kind: "homoglyph" }
+    // One-edit matching on short brands (wise -> wine, chase -> chose) is too noisy to report.
+    if (brand.length >= 6 && variants.some((variant) => editDistanceWithin(variant, brand, 1) <= 1)) return { token: raw, kind: "typo" }
   }
   return undefined
 }
@@ -218,11 +255,12 @@ export function inspectUrl(input: string): UrlInspection {
   }
 
   for (const [brand, officialDomains] of Object.entries(OFFICIAL_BRAND_DOMAINS)) {
-    const mentionsBrand = host.includes(brand) || url.pathname.toLowerCase().includes(brand)
+    const mentionsBrand = hostMentionsBrand(host, brand) || url.pathname.toLowerCase().includes(brand)
     const official = officialDomains.some((officialDomain) => domain === officialDomain || host === officialDomain || host.endsWith(`.${officialDomain}`))
-    const lookalike = brandLookalikeToken(domain, brand)
+    const lookalike = brandLookalike(domain, brand)
     if (lookalike && !official) {
-      add(evidence, "brand-lookalike-domain", "high", `The domain uses ${lookalike}, which visually resembles ${brand} but belongs to ${domain}.`, 23)
+      const code = lookalike.kind === "homoglyph" ? "brand-lookalike-domain" : "brand-typosquat-domain"
+      add(evidence, code, "high", `The domain uses ${lookalike.token}, which visually resembles ${brand} but belongs to ${domain}.`, 23)
     } else if (mentionsBrand && !official) {
       add(evidence, "brand-impersonation", "high", `The link references ${brand} but the real registrable domain is ${domain}, not an official ${brand} domain.`, 24)
     }
@@ -254,9 +292,19 @@ export function analyzePhishingMessage(args: { message: string; sender?: string;
 
   if (matchesAny(text, URGENCY_PATTERNS)) add(evidence, "urgency-pressure", "medium", "The message uses urgency, account suspension, or unusual-activity pressure.", 12)
   if (matchesAny(text, CREDENTIAL_PATTERNS)) add(evidence, "credential-request", "high", "The message asks for or references credentials, MFA codes, payment cards, or recovery secrets.", 22)
-  if (PAYMENT_RE.test(text)) add(evidence, "payment-lure", "medium", "The message uses payment, refund, invoice, crypto, or gift-card bait.", 10)
+  const linkCodes = new Set(urls.flatMap((item) => item.evidence.map((entry) => entry.code)))
+  const hostImpersonation = urls.some((item) => item.host && Object.entries(OFFICIAL_BRAND_DOMAINS).some(([brand, officialDomains]) =>
+    hostMentionsBrand(item.host!, brand) && !officialDomains.some((officialDomain) => item.registrableDomain === officialDomain || item.host === officialDomain || item.host!.endsWith(`.${officialDomain}`))))
+  if (linkCodes.has("brand-lookalike-domain")) {
+    add(evidence, "lookalike-brand-link", "high", "A link disguises an unrelated domain as a known brand using lookalike characters.", 35)
+  } else if (linkCodes.has("brand-typosquat-domain")) {
+    add(evidence, "typosquat-brand-link", "high", "A link points to a misspelled copy of a known brand domain.", 25)
+  } else if (hostImpersonation) {
+    add(evidence, "brand-named-link", "medium", "A link puts a known brand name on a domain that brand does not own.", 20)
+  }
+  if (matchesAny(text, PAYMENT_PATTERNS)) add(evidence, "payment-lure", "medium", "The message uses payment, refund, invoice, crypto, or gift-card bait.", 10)
   if (THREAT_RE.test(text)) add(evidence, "threat-pressure", "medium", "The message uses threats or final-notice pressure.", 10)
-  if (/\b(dear\s+(?:customer|user|sir|madam)|valued\s+customer)\b/i.test(text)) add(evidence, "generic-greeting", "low", "The message uses a generic greeting instead of a verified customer identity.", 4)
+  if (matchesAny(text, GENERIC_GREETING_PATTERNS)) add(evidence, "generic-greeting", "low", "The message uses a generic greeting instead of a verified customer identity.", 4)
   if (/\b(kindly|revert back|do the needful)\b/i.test(text)) add(evidence, "scam-phraseology", "low", "The wording resembles common scam-template phrasing.", 4)
   if (/\b(?:qr\s*code|scan\s+(?:this\s+)?(?:qr\s*)?code|karekod)\b/i.test(text)) add(evidence, "qr-code-lure", "medium", "The message pushes the recipient toward a QR code, which can hide the destination from normal link inspection.", 8)
   if (/[\w.-]+\.(?:apk|exe|scr|bat|cmd|msi|jar|js|zip|rar|7z|iso|img)\b/i.test(text)) add(evidence, "suspicious-attachment-reference", "medium", "The message references an executable, installer, archive, or disk-image attachment shape.", 8)
@@ -275,7 +323,7 @@ export function analyzePhishingMessage(args: { message: string; sender?: string;
       if (senderText.includes(brand) && !official) {
         add(evidence, "sender-brand-mismatch", "medium", `The visible sender references ${brand}, but the sender domain is ${fromRegistrable}, not an official ${brand} domain.`, 9)
       }
-      if (claimsBrand && !official && urls.some((item) => item.evidence.some((entry) => entry.code === "brand-impersonation" || entry.code === "brand-lookalike-domain"))) {
+      if (claimsBrand && !official && urls.some((item) => item.evidence.some((entry) => ["brand-impersonation", "brand-lookalike-domain", "brand-typosquat-domain"].includes(entry.code)))) {
         add(evidence, "brand-context-mismatch", "high", `The message presents itself as ${brand}, but neither sender nor link evidence supports an official domain.`, 12)
       }
     }
