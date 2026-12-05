@@ -1,0 +1,40 @@
+{
+  "name": "@posewalker/phish-xray",
+  "version": "0.1.0",
+  "description": "Passive phishing triage MCP connector for suspicious messages and URLs",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "phish-xray": "dist/cli.js"
+  },
+  "exports": {
+    ".": "./dist/mcp.js",
+    "./analyzer": "./dist/analyzer.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.6.3",
+    "vitest": "^5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bulasmam/phish-xray.git"
+  },
+  "homepage": "https://github.com/bulasmam/phish-xray#readme",
+  "bugs": {
+    "url": "https://github.com/bulasmam/phish-xray/issues"
+  }
+}
