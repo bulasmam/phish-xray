@@ -71,6 +71,14 @@ Claude Desktop-style MCP configuration:
 
 ## Remote MCP over HTTP
 
+Live public connector endpoint:
+
+```text
+https://devpose.net/phish-xray/mcp
+```
+
+Run your own instance:
+
 ```bash
 phish-xray serve --port 8787
 ```
