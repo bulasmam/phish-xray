@@ -71,10 +71,11 @@ Claude Desktop-style MCP configuration:
 
 ## Remote MCP over HTTP
 
-Live public connector endpoint:
+Live public connector endpoint and browser demo:
 
 ```text
 https://devpose.net/phish-xray/mcp
+https://devpose.net/#phish-xray
 ```
 
 Run your own instance:
