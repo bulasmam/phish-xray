@@ -215,6 +215,28 @@ describe("v0.2.1 lookalike and regional coverage", () => {
     }
   })
 
+  it("flags new-number family impersonation money requests without links", () => {
+    const tr = analyzePhishingMessage({ message: "Anne selam, telefonum bozuldu bu yeni numaram. Acil bir ödeme yapmam lazım, 4.500 TL'yi şu IBAN'a atar mısın? Kimseye söyleme." })
+    expect(tr.evidence.map((item) => item.code)).toEqual(expect.arrayContaining(["new-number-claim", "money-transfer-request", "secrecy-request", "contact-impersonation-money"]))
+    expect(tr.verdict).toBe("high")
+    expect(tr.recommendedActions[0]).toMatch(/old number/i)
+    const en = analyzePhishingMessage({ message: "Hi mum, this is my new number, I dropped my phone. Can you send me $400 by bank transfer? Don't tell dad." })
+    expect(en.verdict).toBe("high")
+    const iban = analyzePhishingMessage({ message: "Selam, yeni numaram bu. Şu hesaba atar mısın: TR33 0006 1005 1978 6457 8413 26" })
+    expect(iban.evidence.map((item) => item.code)).toContain("contact-impersonation-money")
+  })
+
+  it("keeps ordinary new-number and invoice messages low risk", () => {
+    for (const message of [
+      "Merhaba, bu yeni numaram, kaydedebilirsin.",
+      "Here is my new number for work, save it when you can.",
+      "Fatura ödemesini havale ile yapabilirsiniz, iyi çalışmalar.",
+      "Kira için IBAN: TR33 0006 1005 1978 6457 8413 26",
+    ]) {
+      expect(analyzePhishingMessage({ message }).verdict, message).toBe("low")
+    }
+  })
+
   it("does not flag short brands inside unrelated words or one-edit neighbours", () => {
     for (const url of ["https://pineapple.com/", "https://otherwise.com/", "https://wine.com/", "https://chose.com/", "https://modern.com/"]) {
       const result = inspectUrl(url)

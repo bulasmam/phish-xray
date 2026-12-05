@@ -83,7 +83,7 @@ const BARE_DOMAIN_RE = /(?<![\w@])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?
 
 const URGENCY_PATTERNS = [
   URGENCY_RE,
-  /(?:hesab(?:ınız|ınızı|iniz).{0,40}(?:askıya alınacak|kapatılacak|bloke|dondurul)|acil\s+(?:işlem|doğrulama)|hemen\s+doğrula|son\s+gün|\d+\s+saat\s+içinde)/i,
+  /(?:hesab(?:ınız|ınızı|iniz).{0,40}(?:askıya alınacak|kapatılacak|bloke|dondurul)|acil\s+(?:işlem|doğrulama)|acil\s+(?:bir\s+)?(?:ödeme|para|havale)|hemen\s+doğrula|son\s+gün|\d+\s+saat\s+içinde)/i,
   /(?:アカウント.{0,20}(?:停止|凍結)|至急.{0,20}(?:確認|対応)|緊急の(?:お知らせ|確認))/i,
   /(?:cuenta.{0,30}suspendida|verifique.{0,20}inmediatamente|acción\s+requerida)/i,
   /(?:compte.{0,30}suspendu|vérification\s+urgente|action\s+requise)/i,
@@ -106,6 +106,19 @@ const DELIVERY_PATTERNS = [
   /\b(?:package|parcel|shipment|delivery)\b.{0,60}\b(?:on\s+hold|held|pending|failed|unable\s+to\s+deliver|customs|redelivery|re-delivery|incomplete\s+address|address\s+(?:update|confirm))/i,
   /\b(?:redelivery|re-delivery|customs|shipping)\s+fee\b/i,
   /(?:kargo|gönderi|paket|teslimat).{0,60}(?:bekliyor|teslim\s+edilemedi|gümrük|adres\s+(?:bilgi|güncelle|doğrula)|ücret|ödeme)|gümrükte\s+bekl/i,
+]
+const NEW_NUMBER_PATTERNS = [
+  /\b(?:this\s+is\s+my\s+new\s+number|it'?s\s+me.{0,30}new\s+number|i\s+(?:lost|broke|dropped)\s+my\s+phone|my\s+phone\s+(?:is\s+)?(?:broken|lost|stolen))\b/i,
+  /(?:(?:bu\s+)?(?:benim\s+)?yeni\s+numaram|telefonum\s+(?:bozuldu|kayboldu|çalındı|suya\s+düştü)|eski\s+numaram[ıi]?\s+sil)/i,
+]
+const MONEY_TRANSFER_PATTERNS = [
+  /\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,4})?\b/,
+  /\b(?:send|transfer|wire)\s+(?:me\s+)?(?:some\s+)?(?:money|funds|\$\s?\d[\d,.]*)|\bbank\s+transfer\b/i,
+  /(?:\biban\b|\bhavale\b|\beft\b|para\s+(?:at|gönder|yolla)|(?:tl|lira)\S{0,4}\s.{0,40}(?:atar\s*m[ıi]s[ıi]n|gönderir\s*m[ıi]s[ıi]n|yollar\s*m[ıi]s[ıi]n))/i,
+]
+const SECRECY_PATTERNS = [
+  /\b(?:don'?t|do\s+not)\s+tell\s+(?:anyone|dad|mom|mum)\b|\bkeep\s+(?:this|it)\s+between\s+us\b/i,
+  /(?:kimseye\s+(?:söyleme|bahsetme)|aramızda\s+kalsın|(?:babama|anneme)\s+söyleme)/i,
 ]
 const GENERIC_GREETING_PATTERNS = [
   /\b(dear\s+(?:customer|user|sir|madam)|valued\s+customer)\b/i,
@@ -321,6 +334,14 @@ export function analyzePhishingMessage(args: { message: string; sender?: string;
   }
   if (matchesAny(text, PAYMENT_PATTERNS)) add(evidence, "payment-lure", "medium", "The message uses payment, refund, invoice, crypto, or gift-card bait.", 10)
   if (matchesAny(text, DELIVERY_PATTERNS)) add(evidence, "delivery-lure", "medium", "The message uses a held-parcel, customs, or redelivery-fee story, a very common SMS scam shape.", 14)
+  const newNumber = matchesAny(text, NEW_NUMBER_PATTERNS)
+  const moneyTransfer = matchesAny(text, MONEY_TRANSFER_PATTERNS)
+  if (newNumber) add(evidence, "new-number-claim", "medium", "The sender claims to be a known contact writing from a new or replacement phone number.", 14)
+  if (moneyTransfer) add(evidence, "money-transfer-request", "medium", "The message asks for a bank transfer, IBAN payment, or money to be sent.", 12)
+  if (matchesAny(text, SECRECY_PATTERNS)) add(evidence, "secrecy-request", "medium", "The message asks the recipient to keep the request secret, which blocks independent verification.", 8)
+  if (newNumber && moneyTransfer) {
+    add(evidence, "contact-impersonation-money", "high", "A contact writing from a new number asks for money, the classic family or friend impersonation scam.", 22)
+  }
   const lureCodes = ["urgency-pressure", "credential-request", "payment-lure", "delivery-lure", "threat-pressure"]
   if ((linkCodes.has("url-shortener") || linkCodes.has("ip-host")) && evidence.some((item) => lureCodes.includes(item.code))) {
     add(evidence, "hidden-link-with-lure", "medium", "A pressure or payment story is paired with a link whose real destination is hidden.", 12)
@@ -380,7 +401,7 @@ export function analyzePhishingMessage(args: { message: string; sender?: string;
     urls,
     recommendedActions: verdict === "low"
       ? ["If the message is unexpected, still verify through the official app or a typed bookmarked domain.", "Do not share MFA codes, recovery phrases, card numbers, or passwords in response to unsolicited messages."]
-      : ["Do not click embedded links or open attachments.", "Open the service only through its official app or a typed/bookmarked domain and check there.", "Report the message to the impersonated organization and your email/SMS provider.", "If you already interacted, change the affected password, revoke sessions, enable MFA, and contact the bank/provider when payment data was involved."],
+      : [...(evidence.some((item) => item.code === "contact-impersonation-money") ? ["Before sending any money, call the person on the old number you already know or verify face to face."] : []), "Do not click embedded links or open attachments.", "Open the service only through its official app or a typed/bookmarked domain and check there.", "Report the message to the impersonated organization and your email/SMS provider.", "If you already interacted, change the affected password, revoke sessions, enable MFA, and contact the bank/provider when payment data was involved."],
     limitations: ["Passive analysis does not fetch or execute the destination page, so clean-looking links can still be malicious.", "No live threat-intelligence or DNS blocklist is consulted in this offline mode.", "Final judgment should consider whether the message was expected and whether the sender channel is independently verified."],
   }
 }

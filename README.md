@@ -15,7 +15,7 @@
 
 ### `analyze_phishing_message`
 
-Analyzes a suspicious message with optional sender, subject, URLs, and user context.
+Analyzes a suspicious message with optional sender, subject, URLs, and user context. Link-free scams are covered too, such as a contact claiming a new phone number and asking for an IBAN transfer.
 
 Returns:
 
