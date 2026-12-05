@@ -1,7 +1,7 @@
 import { analyzePhishingMessage, inspectUrl } from "./analyzer.js"
 
 export const SERVER_NAME = "phish-xray"
-export const SERVER_VERSION = "0.1.0"
+export const SERVER_VERSION = "0.1.1"
 export const DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 const SUPPORTED_PROTOCOLS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"])
 

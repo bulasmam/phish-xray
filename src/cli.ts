@@ -1,7 +1,8 @@
 #!/usr/bin/env node
+import fs from "node:fs"
 import http from "node:http"
 import readline from "node:readline"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 import { analyzePhishingMessage, inspectUrl } from "./analyzer.js"
 import { handleJsonRpc, SERVER_VERSION } from "./mcp.js"
 
@@ -169,6 +170,7 @@ export function main(argv = process.argv.slice(2)): number {
   return 1
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const invokedPath = process.argv[1] ? fs.realpathSync(process.argv[1]) : ""
+if (invokedPath && invokedPath === fileURLToPath(import.meta.url)) {
   process.exitCode = main()
 }
